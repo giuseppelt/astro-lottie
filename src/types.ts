@@ -8,6 +8,18 @@ export interface LottieAnimationConfig {
     loop?: boolean
     autoplay?: boolean | "visible"
     visibleThreshold?: number
+    /**
+     * Play the animation a fixed number of times, then stop at frame 0.
+     * After the initial sequence completes, the animation can be replayed
+     * via the triggers specified in `replayOn`.
+     */
+    playCount?: number
+    /**
+     * How to trigger a single replay after `playCount` completes.
+     * Space-separated combination of: "hover", "click", "visible".
+     * Defaults to "hover" when `playCount` is set.
+     */
+    replayOn?: string
 }
 
 export type LottieAnimation = Readonly<{
