@@ -1,5 +1,5 @@
 import type { AnimationItem, LottiePlayer } from "lottie-web";
-import type { LottieAnimation, LottieAnimationConfig } from "./types";
+import type { LottieAnimation, LottieAnimationConfig, ReplayTrigger } from "./types";
 
 
 
@@ -21,6 +21,43 @@ const animationDataMap = new Map<string, string>();
 
 // store the current-page animations
 const animations: LottieAnimation[] = [];
+
+interface PlayCountState {
+    plays: number
+    initialPlaysComplete: boolean
+    isPlaying: boolean
+    replayTriggers: ReplayTrigger[]
+    cleanupHandlers: (() => void)[]
+}
+const playCountStates = new Map<string, PlayCountState>();
+
+const validTriggers = new Set<ReplayTrigger>(["hover", "click", "visible"]);
+
+function getReplayTriggers(config: LottieAnimationConfig): ReplayTrigger[] {
+    const raw = config.replayOn || "hover";
+    return raw.split(/\s+/).filter((t): t is ReplayTrigger => validTriggers.has(t as ReplayTrigger));
+}
+
+function attachReplayHandlers(animation: LottieAnimation & { isLoaded: true }, state: PlayCountState) {
+    const replay = () => {
+        if (state.isPlaying) return;
+        state.plays = 0;
+        state.isPlaying = true;
+        animation.player.goToAndPlay(0, true);
+    };
+
+    if (state.replayTriggers.includes("hover")) {
+        animation.container.addEventListener("mouseenter", replay);
+        state.cleanupHandlers.push(() => animation.container.removeEventListener("mouseenter", replay));
+    }
+
+    if (state.replayTriggers.includes("click")) {
+        animation.container.addEventListener("click", replay);
+        state.cleanupHandlers.push(() => animation.container.removeEventListener("click", replay));
+    }
+
+    // "visible" replay is handled by the IntersectionObserver
+}
 
 
 async function setupLottie() {
@@ -60,37 +97,90 @@ async function setupLottie() {
             continue;
         }
 
+        const playCount = typeof config.playCount === "number" && config.playCount > 0
+            ? config.playCount
+            : undefined;
+
         const player = lottie.loadAnimation({
             container,
-            loop: config.loop,
-            autoplay: config.autoplay === "visible" ? false : config.autoplay,
+            loop: playCount !== undefined ? true : config.loop,
+            autoplay: playCount !== undefined || config.autoplay === "visible" ? false : config.autoplay,
             animationData,
             rendererSettings: {
                 viewBoxOnly: true,
             },
         });
 
-        animations.push(Object.freeze({
-            id,
-            config,
-            container,
-            isLoaded: !!player,
-            player,
-        }));
+        const animObj: LottieAnimation = Object.freeze(player
+            ? { id, config, container, isLoaded: true as const, player }
+            : { id, config, container, isLoaded: false as const, player: undefined }
+        );
+
+        animations.push(animObj);
+
+        if (playCount !== undefined && animObj.isLoaded) {
+            const state: PlayCountState = {
+                plays: 0,
+                initialPlaysComplete: false,
+                isPlaying: false,
+                replayTriggers: getReplayTriggers(config),
+                cleanupHandlers: [],
+            };
+            playCountStates.set(id, state);
+
+            const onLoopComplete = () => {
+                state.plays += 1;
+                if (state.plays >= (state.initialPlaysComplete ? 1 : playCount)) {
+                    animObj.player.stop();
+                    state.isPlaying = false;
+                    if (!state.initialPlaysComplete) {
+                        state.initialPlaysComplete = true;
+                        attachReplayHandlers(animObj, state);
+                    }
+                }
+            };
+            animObj.player.addEventListener("loopComplete", onLoopComplete);
+            state.cleanupHandlers.push(() => animObj.player.removeEventListener("loopComplete", onLoopComplete));
+        }
     }
 
-    const toObserve = animations.filter(x => x.isLoaded && x.config.autoplay === "visible");
+    const toObserve = animations.filter(x => x.isLoaded && (x.config.autoplay === "visible" || (typeof x.config.playCount === "number" && x.config.playCount > 0)));
     if (toObserve.length > 0) {
         // pick the min threshold as the common for all animations
         const threshold = toObserve.reduce((r, x) => Math.max(0, Math.min(x.config.visibleThreshold || 0, r)), 1);
+        const containerMap = new Map(toObserve.map(a => [a.container, a]));
         observer = new IntersectionObserver(entries => {
             entries.forEach(x => {
-                const animation = animations.find(y => y.container === x.target);
+                if (!x.target) return;
+                const animation = containerMap.get(x.target as HTMLElement);
                 if (animation && animation.isLoaded) {
-                    if (x.isIntersecting && x.intersectionRatio >= threshold) {
-                        animation.player.play();
+                    const state = playCountStates.get(animation.id);
+
+                    if (state) {
+                        if (x.isIntersecting && x.intersectionRatio >= threshold) {
+                            if (state.initialPlaysComplete) {
+                                if (state.replayTriggers.includes("visible") && !state.isPlaying) {
+                                    state.plays = 0;
+                                    state.isPlaying = true;
+                                    animation.player.goToAndPlay(0, true);
+                                }
+                            } else {
+                                state.isPlaying = true;
+                                animation.player.play();
+                            }
+                        } else {
+                            // Scrolled out: pause (preserves position for resume)
+                            if (state.isPlaying) {
+                                animation.player.pause();
+                                state.isPlaying = false;
+                            }
+                        }
                     } else {
-                        animation.player.pause();
+                        if (x.isIntersecting && x.intersectionRatio >= threshold) {
+                            animation.player.play();
+                        } else {
+                            animation.player.pause();
+                        }
                     }
                 }
             });
@@ -177,6 +267,13 @@ function cleanUp({ keepContainers }: { keepContainers: HTMLElement[] }) {
         const anim = animations[a];
         if (keepContainers.includes(anim.container)) {
             continue;
+        }
+
+        // clean up playCount event handlers
+        const state = playCountStates.get(anim.id);
+        if (state) {
+            state.cleanupHandlers.forEach(fn => fn());
+            playCountStates.delete(anim.id);
         }
 
         lottie!.destroy(anim.id);

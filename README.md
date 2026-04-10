@@ -186,6 +186,31 @@ document.addEventListener("astro-lottie-loaded", e => {
 | loop     | `boolean`             | optional(`true`)      | play the animation on loop |
 | autoplay | `true` \| `"visible"` | optional(`"visible"`) | starts the animation as soon it loads or only when it's visible on the page |
 | visibleThreshold | `number` | optional(`0`) | Range[0-1] for the visibility to start the animation: 1 means 100% visible, 0 means that just 1px will make the animation play. When multiple animations on the same page use different thresholds, the minimum will be used for all |
+| playCount | `number` | optional | Play the animation a fixed number of times, then stop at frame 0. After the initial sequence, replay is triggered by `replayOn` |
+| replayOn | `string` | optional(`"hover"`) | How to trigger a single replay after `playCount` completes. Space-separated combination of: `"hover"`, `"click"`, `"visible"`. Only used when `playCount` is set |
+
+### Play count
+The `playCount` prop lets you play an animation a fixed number of times when it becomes visible, then stop. After the initial sequence, the animation can be replayed on demand.
+
+This is useful for decorative icons that should "greet" the user when they arrive, then respond to interaction without being distracting.
+
+```astro
+<!-- Play 3 times on scroll-in, then replay once on hover -->
+<LottieAnimation src="assets/icon.json" playCount={3} autoplay="visible" />
+
+<!-- Play 2 times on scroll-in, replay on click -->
+<LottieAnimation src="assets/icon.json" playCount={2} replayOn="click" autoplay="visible" />
+
+<!-- Play once on scroll-in, replay on hover, click, or re-entering the viewport -->
+<LottieAnimation src="assets/icon.json" playCount={1} replayOn="hover click visible" autoplay="visible" />
+```
+
+**Behavior details:**
+- When the element scrolls into view, the animation plays `playCount` times, then stops at frame 0.
+- If the element scrolls out mid-sequence, the animation pauses and resumes from where it left off on re-entry.
+- After the initial sequence completes, the triggers in `replayOn` each cause a single replay.
+- The `replayOn` default is `"hover"` when `playCount` is set.
+- When `playCount` is set, the `loop` prop is ignored (internally set to `true` for reliable play counting).
 
 
 
