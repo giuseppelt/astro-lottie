@@ -1,5 +1,5 @@
 import type { AnimationItem, LottiePlayer } from "lottie-web";
-import type { LottieAnimation, LottieAnimationConfig } from "./types";
+import type { LottieAnimation, LottieAnimationConfig, ReplayTrigger } from "./types";
 
 
 
@@ -26,14 +26,16 @@ interface PlayCountState {
     plays: number
     initialPlaysComplete: boolean
     isPlaying: boolean
-    replayTriggers: string[]
+    replayTriggers: ReplayTrigger[]
     cleanupHandlers: (() => void)[]
 }
 const playCountStates = new Map<string, PlayCountState>();
 
-function getReplayTriggers(config: LottieAnimationConfig): string[] {
+const validTriggers = new Set<ReplayTrigger>(["hover", "click", "visible"]);
+
+function getReplayTriggers(config: LottieAnimationConfig): ReplayTrigger[] {
     const raw = config.replayOn || "hover";
-    return raw.split(/\s+/).filter(Boolean);
+    return raw.split(/\s+/).filter((t): t is ReplayTrigger => validTriggers.has(t as ReplayTrigger));
 }
 
 function attachReplayHandlers(animation: LottieAnimation & { isLoaded: true }, state: PlayCountState) {
@@ -95,29 +97,28 @@ async function setupLottie() {
             continue;
         }
 
-        const hasPlayCount = typeof config.playCount === "number" && config.playCount > 0;
+        const playCount = typeof config.playCount === "number" && config.playCount > 0
+            ? config.playCount
+            : undefined;
 
         const player = lottie.loadAnimation({
             container,
-            loop: hasPlayCount ? true : config.loop,
-            autoplay: hasPlayCount || config.autoplay === "visible" ? false : config.autoplay,
+            loop: playCount !== undefined ? true : config.loop,
+            autoplay: playCount !== undefined || config.autoplay === "visible" ? false : config.autoplay,
             animationData,
             rendererSettings: {
                 viewBoxOnly: true,
             },
         });
 
-        const animObj = Object.freeze({
-            id,
-            config,
-            container,
-            isLoaded: !!player,
-            player,
-        });
+        const animObj: LottieAnimation = Object.freeze(player
+            ? { id, config, container, isLoaded: true as const, player }
+            : { id, config, container, isLoaded: false as const, player: undefined }
+        );
 
         animations.push(animObj);
 
-        if (hasPlayCount && animObj.isLoaded) {
+        if (playCount !== undefined && animObj.isLoaded) {
             const state: PlayCountState = {
                 plays: 0,
                 initialPlaysComplete: false,
@@ -129,27 +130,28 @@ async function setupLottie() {
 
             const onLoopComplete = () => {
                 state.plays += 1;
-                if (state.plays >= (state.initialPlaysComplete ? 1 : config.playCount!)) {
-                    player.stop();
+                if (state.plays >= (state.initialPlaysComplete ? 1 : playCount)) {
+                    animObj.player.stop();
                     state.isPlaying = false;
                     if (!state.initialPlaysComplete) {
                         state.initialPlaysComplete = true;
-                        attachReplayHandlers(animObj as LottieAnimation & { isLoaded: true }, state);
+                        attachReplayHandlers(animObj, state);
                     }
                 }
             };
-            player.addEventListener("loopComplete", onLoopComplete);
-            state.cleanupHandlers.push(() => player.removeEventListener("loopComplete", onLoopComplete));
+            animObj.player.addEventListener("loopComplete", onLoopComplete);
+            state.cleanupHandlers.push(() => animObj.player.removeEventListener("loopComplete", onLoopComplete));
         }
     }
 
-    const toObserve = animations.filter(x => x.isLoaded && (x.config.autoplay === "visible" || x.config.playCount));
+    const toObserve = animations.filter(x => x.isLoaded && (x.config.autoplay === "visible" || (typeof x.config.playCount === "number" && x.config.playCount > 0)));
     if (toObserve.length > 0) {
         // pick the min threshold as the common for all animations
         const threshold = toObserve.reduce((r, x) => Math.max(0, Math.min(x.config.visibleThreshold || 0, r)), 1);
         const containerMap = new Map(toObserve.map(a => [a.container, a]));
         observer = new IntersectionObserver(entries => {
             entries.forEach(x => {
+                if (!x.target) return;
                 const animation = containerMap.get(x.target as HTMLElement);
                 if (animation && animation.isLoaded) {
                     const state = playCountStates.get(animation.id);

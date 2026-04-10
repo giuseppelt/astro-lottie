@@ -1,6 +1,8 @@
 import type { AnimationItem } from "lottie-web";
 
 
+export type ReplayTrigger = "hover" | "click" | "visible";
+
 export interface LottieAnimationConfig {
     id?: string
     src: string
@@ -19,7 +21,7 @@ export interface LottieAnimationConfig {
      * Space-separated combination of: "hover", "click", "visible".
      * Defaults to "hover" when `playCount` is set.
      */
-    replayOn?: string
+    replayOn?: ReplayTrigger | `${ReplayTrigger} ${string}`
 }
 
 export type LottieAnimation = Readonly<{
